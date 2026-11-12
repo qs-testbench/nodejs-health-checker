@@ -5,7 +5,7 @@ import { scenarios } from "./healthchecker.mocks";
 describe("Testing the main funcionalyties", () => {
   it("should test simple return a fully functional", () => {
     const result = HealthcheckerSimpleCheck();
-    expect(result).toMatchObject({ status: "fully functional" });
+    expect(result).toMatchObject({ overallStatus: "fully functional" });
   });
 
   it.each([
@@ -29,6 +29,6 @@ describe("Testing the main funcionalyties", () => {
     const result = await HealthcheckerDetailedCheck({
       integrations: [scenario.config],
     });
-    expect(result.status).toBe(scenario.expected);
+    expect(result.overallStatus).toBe(scenario.expected);
   });
 });

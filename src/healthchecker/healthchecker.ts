@@ -5,14 +5,19 @@ import {
   Defaults,
   HealthIntegration,
   HealthTypes,
+  HTTPChecker,
   Integration,
   IntegrationConfig,
 } from "../interfaces/types";
-import { checkDatabaseClient } from "../services/database-service";
-import { checkDynamodbClient } from "../services/dynamodb-service";
-import { checkMemcachedClient } from "../services/memcache-service";
-import { checkRedisClient } from "../services/redis-service";
 import { checkWebIntegration } from "../services/web-service";
+
+// The Redis, Memcached, Dynamo and Database services are reached through
+// loadOptional below rather than imported here. Their drivers (sequelize,
+// redis, memcached, @aws-sdk/client-dynamodb) are optional peer dependencies,
+// so a static import would pull every driver into every consumer's tree -- and
+// fail at import time for the many consumers that only run Web and Custom
+// checks. Web stays statically imported: it is the common path and node-fetch
+// is a real dependency.
 
 /**
  * HealthcheckerSimpleCheck perform a simple application check
@@ -71,7 +76,7 @@ export async function HealthcheckerDetailedCheck(config: ApplicationConfig): Pro
  */
 async function redisCheck(config: IntegrationConfig): Promise<Integration> {
   const start = new Date().getTime();
-  const result = await checkRedisClient(config);
+  const result = await loadOptional("redis", () => import("../services/redis-service"), (m) => m.checkRedisClient(config));
   config.port = config.port || Defaults.RedisPort;
   config.db = config.db || Defaults.RedisDB;
   return {
@@ -90,7 +95,7 @@ async function redisCheck(config: IntegrationConfig): Promise<Integration> {
 async function memcacheCheck(config: IntegrationConfig): Promise<Integration> {
   const start = new Date().getTime();
   config.timeout = config.timeout || Defaults.MemcachedTimeout;
-  const check = await checkMemcachedClient(config);
+  const check = await loadOptional("memcached", () => import("../services/memcache-service"), (m) => m.checkMemcachedClient(config));
   return {
     name: config.name,
     kind: HealthIntegration.MemcachedIntegration,
@@ -121,7 +126,7 @@ async function webCheck(config: IntegrationConfig): Promise<Integration> {
 async function dynamoCheck(config: IntegrationConfig): Promise<Integration> {
   const start = new Date().getTime();
   config.timeout = config.timeout || Defaults.WebTimeout;
-  const result = await checkDynamodbClient(config);
+  const result = await loadOptional("@aws-sdk/client-dynamodb", () => import("../services/dynamodb-service"), (m) => m.checkDynamodbClient(config));
   return {
     name: config.name,
     kind: HealthIntegration.DynamoDbIntegration,
@@ -135,7 +140,7 @@ async function dynamoCheck(config: IntegrationConfig): Promise<Integration> {
 async function databaseCheck(config: IntegrationConfig): Promise<Integration> {
   const start = new Date().getTime();
   config.timeout = config.timeout || Defaults.WebTimeout;
-  const result = await checkDatabaseClient(config);
+  const result = await loadOptional("sequelize", () => import("../services/database-service"), (m) => m.checkDatabaseClient(config));
   return {
     name: config.name,
     kind: HealthIntegration.DatabaseIntegration,
@@ -175,6 +180,33 @@ async function customCheck(config: IntegrationConfig): Promise<Integration> {
       error,
     };
   }
+}
+
+/**
+ * Loads a service module on demand and runs the check inside it.
+ *
+ * The driver each of these modules imports is an optional peer dependency, so
+ * it may legitimately be absent. A missing driver is reported as a failed
+ * check naming the package to install, which keeps one unconfigured
+ * integration from taking down the whole health report.
+ *
+ * @param pkg the driver package to name in the error when the load fails
+ * @param load imports the service module
+ * @param run invokes the check exported by that module
+ */
+async function loadOptional<M>(pkg: string, load: () => Promise<M>, run: (service: M) => Promise<HTTPChecker>): Promise<HTTPChecker> {
+  let service: M;
+  try {
+    service = await load();
+  } catch (error) {
+    return {
+      status: false,
+      // Carry the original error: the load also fails if the driver is
+      // installed but broken, and that must not read as "not installed".
+      error: { message: `${pkg} could not be loaded; install it to use this integration type`, cause: error },
+    };
+  }
+  return run(service);
 }
 
 /**

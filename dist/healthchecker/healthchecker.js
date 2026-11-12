@@ -1,4 +1,27 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || function (mod) {
+    if (mod && mod.__esModule) return mod;
+    var result = {};
+    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+    __setModuleDefault(result, mod);
+    return result;
+};
 var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
     function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
     return new (P || (P = Promise))(function (resolve, reject) {
@@ -38,11 +61,14 @@ var __generator = (this && this.__generator) || function (thisArg, body) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.HealthcheckerDetailedCheck = exports.HealthcheckerSimpleCheck = void 0;
 var types_1 = require("../interfaces/types");
-var database_service_1 = require("../services/database-service");
-var dynamodb_service_1 = require("../services/dynamodb-service");
-var memcache_service_1 = require("../services/memcache-service");
-var redis_service_1 = require("../services/redis-service");
 var web_service_1 = require("../services/web-service");
+// The Redis, Memcached, Dynamo and Database services are reached through
+// loadOptional below rather than imported here. Their drivers (sequelize,
+// redis, memcached, @aws-sdk/client-dynamodb) are optional peer dependencies,
+// so a static import would pull every driver into every consumer's tree -- and
+// fail at import time for the many consumers that only run Web and Custom
+// checks. Web stays statically imported: it is the common path and node-fetch
+// is a real dependency.
 /**
  * HealthcheckerSimpleCheck perform a simple application check
  * @returns ApplicationHealthSimple
@@ -120,7 +146,7 @@ function redisCheck(config) {
             switch (_a.label) {
                 case 0:
                     start = new Date().getTime();
-                    return [4 /*yield*/, (0, redis_service_1.checkRedisClient)(config)];
+                    return [4 /*yield*/, loadOptional("redis", function () { return Promise.resolve().then(function () { return __importStar(require("../services/redis-service")); }); }, function (m) { return m.checkRedisClient(config); })];
                 case 1:
                     result = _a.sent();
                     config.port = config.port || types_1.Defaults.RedisPort;
@@ -149,7 +175,7 @@ function memcacheCheck(config) {
                 case 0:
                     start = new Date().getTime();
                     config.timeout = config.timeout || types_1.Defaults.MemcachedTimeout;
-                    return [4 /*yield*/, (0, memcache_service_1.checkMemcachedClient)(config)];
+                    return [4 /*yield*/, loadOptional("memcached", function () { return Promise.resolve().then(function () { return __importStar(require("../services/memcache-service")); }); }, function (m) { return m.checkMemcachedClient(config); })];
                 case 1:
                     check = _a.sent();
                     return [2 /*return*/, {
@@ -199,7 +225,7 @@ function dynamoCheck(config) {
                 case 0:
                     start = new Date().getTime();
                     config.timeout = config.timeout || types_1.Defaults.WebTimeout;
-                    return [4 /*yield*/, (0, dynamodb_service_1.checkDynamodbClient)(config)];
+                    return [4 /*yield*/, loadOptional("@aws-sdk/client-dynamodb", function () { return Promise.resolve().then(function () { return __importStar(require("../services/dynamodb-service")); }); }, function (m) { return m.checkDynamodbClient(config); })];
                 case 1:
                     result = _a.sent();
                     return [2 /*return*/, {
@@ -222,7 +248,7 @@ function databaseCheck(config) {
                 case 0:
                     start = new Date().getTime();
                     config.timeout = config.timeout || types_1.Defaults.WebTimeout;
-                    return [4 /*yield*/, (0, database_service_1.checkDatabaseClient)(config)];
+                    return [4 /*yield*/, loadOptional("sequelize", function () { return Promise.resolve().then(function () { return __importStar(require("../services/database-service")); }); }, function (m) { return m.checkDatabaseClient(config); })];
                 case 1:
                     result = _a.sent();
                     return [2 /*return*/, {
@@ -283,6 +309,42 @@ function customCheck(config) {
                             error: error_1,
                         }];
                 case 6: return [2 /*return*/];
+            }
+        });
+    });
+}
+/**
+ * Loads a service module on demand and runs the check inside it.
+ *
+ * The driver each of these modules imports is an optional peer dependency, so
+ * it may legitimately be absent. A missing driver is reported as a failed
+ * check naming the package to install, which keeps one unconfigured
+ * integration from taking down the whole health report.
+ *
+ * @param pkg the driver package to name in the error when the load fails
+ * @param load imports the service module
+ * @param run invokes the check exported by that module
+ */
+function loadOptional(pkg, load, run) {
+    return __awaiter(this, void 0, void 0, function () {
+        var service, error_2;
+        return __generator(this, function (_a) {
+            switch (_a.label) {
+                case 0:
+                    _a.trys.push([0, 2, , 3]);
+                    return [4 /*yield*/, load()];
+                case 1:
+                    service = _a.sent();
+                    return [3 /*break*/, 3];
+                case 2:
+                    error_2 = _a.sent();
+                    return [2 /*return*/, {
+                            status: false,
+                            // Carry the original error: the load also fails if the driver is
+                            // installed but broken, and that must not read as "not installed".
+                            error: { message: "".concat(pkg, " could not be loaded; install it to use this integration type"), cause: error_2 },
+                        }];
+                case 3: return [2 /*return*/, run(service)];
             }
         });
     });

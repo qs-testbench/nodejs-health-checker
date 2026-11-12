@@ -1,4 +1,12 @@
-import { Dialect } from "sequelize/types";
+/**
+ * Dialect mirrors sequelize's own Dialect union.
+ *
+ * Declared locally rather than imported from "sequelize/types": sequelize is an
+ * optional peer dependency, so importing its types would leave the published
+ * .d.ts unresolvable for consumers that never installed it. Keep in sync with
+ * sequelize if it gains a dialect.
+ */
+export type Dialect = "mysql" | "postgres" | "sqlite" | "mariadb" | "mssql" | "db2" | "snowflake" | "oracle";
 
 /**
  * ApplicationHealth used to check all application integrations
